@@ -1,0 +1,48 @@
+name: build
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - name: Prepare files
+        run: |
+          unzip -q mulhim.zip
+          mkdir -p app/www
+          cp mulhim/*.html mulhim/*.css mulhim/*.js mulhim/*.json mulhim/*.png app/www/
+          sed -i "s#^export const PUBLIC_URL = .*#export const PUBLIC_URL = \"https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/\";#" app/www/config.js
+      - name: Signing key
+        env:
+          KEY: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          test -n "$KEY" || { echo "Add the KEYSTORE_B64 secret first"; exit 1; }
+          mkdir -p ~/.android
+          echo "$KEY" | base64 -d > ~/.android/debug.keystore
+      - name: Build APK
+        working-directory: app
+        run: |
+          npm init -y
+          npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          npx cap init "مُلهِم" com.mulhim.app --web-dir www
+          npx cap add android
+          res=android/app/src/main/res
+          rm -rf $res/mipmap-anydpi-v26
+          for d in $res/mipmap-*dpi; do cp www/icon-512.png $d/ic_launcher.png; cp www/icon-512.png $d/ic_launcher_round.png; done
+          cd android && ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mulhim-apk
+          path: app/android/app/build/outputs/apk/debug/app-debug.apk
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: app/www }
+      - uses: actions/deploy-pages@v4
