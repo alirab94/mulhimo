@@ -1,4 +1,4 @@
-// دالة مُلهِم: إنشاء الحسابات، تغيير كلمة سر معلم، المساعد الذكي
+// دالة مُلهِم: إنشاء الحسابات، تغيير كلمة سر معلم، المساعد الذكي، تجهيز التحضير
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const cors = {
@@ -63,10 +63,38 @@ Deno.serve(async (req) => {
     return reply(error ? { error: "تعذر التغيير" } : { ok: true });
   }
 
+  const isPlan = body.action === "plan";
   const prompt = str(body.prompt, 2000);
-  if (!prompt) return reply({ error: "سؤال غير صالح" });
+  if (!isPlan && !prompt) return reply({ error: "سؤال غير صالح" });
+  if (isPlan && !str(body.topic, 200)) return reply({ error: "اكتب موضوع الدرس" });
   const { data: allowed } = await db.rpc("use_ai");
   if (!allowed) return reply({ error: "وصلت للحد اليومي للمساعد، جرّب بكرة." });
+
+  if (isPlan) {
+    const images = (Array.isArray(body.images) ? body.images : []).slice(0, 4)
+      .filter((i: any) => typeof i?.data === "string" && i.data.length < 3_000_000)
+      .map((i: any) => ({ inlineData: { mimeType: "image/jpeg", data: i.data } }));
+    const ask = `جهّز خطة درس بالعربية الفصحى لمعلم في الأردن.
+المبحث: ${str(body.subject, 80)}
+الصف: ${str(body.grade, 40)}
+عنوان الوحدة: ${str(body.unit, 200)}
+موضوع الدرس: ${str(body.topic, 200)}
+النتاجات التي كتبها المعلم: ${str(body.outcomes, 3000) || "لا يوجد"}
+${images.length ? "الصور المرفقة هي صفحات الدرس، اعتمد على محتواها ونتاجاتها." : ""}
+الحصة الواحدة 45 دقيقة. أعد JSON فقط بهذا الشكل:
+{"lessons":"عدد الحصص","prior":"التعلم القبلي","outcomes":"النتاجات التعليمية، كل نتاج في سطر","stages":[{"teacher":"دور المعلم","learner":"دور المتعلم","time":"5 دقائق"}]}
+المصفوفة stages فيها 4 عناصر بالترتيب: التهيئة والاندماج، الشرح والتفسير، التوسع ودعم التميز، تأكيد التعلم. اجعل كل خانة مختصرة (سطران إلى خمسة أسطر) حتى تتسع الخطة في صفحة واحدة.`;
+    const out = await gemini({
+      contents: [{ role: "user", parts: [{ text: ask }, ...images] }],
+      generationConfig: { responseMimeType: "application/json" },
+    });
+    if (out.error) return reply(out);
+    try {
+      return reply({ plan: JSON.parse(out.text!) });
+    } catch {
+      return reply({ error: "ما طلع التحضير مزبوط، جرّب مرة ثانية." });
+    }
+  }
 
   const past = (Array.isArray(body.history) ? body.history : []).slice(-10)
     .filter((m: any) => (m?.role === "user" || m?.role === "model") && typeof m.text === "string" && m.text)
